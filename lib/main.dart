@@ -37,7 +37,7 @@ class ReconApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'RECON OSINT',
+      title: 'RECON OSINT v2.0',
       debugShowCheckedModeBanner: false,
       theme: ThemeData.dark().copyWith(
         scaffoldBackgroundColor: ReconColors.bg,
@@ -69,8 +69,17 @@ class _ReconHomePageState extends State<ReconHomePage>
   final ReconEngine _engine = ReconEngine();
   late final TabController _tabController;
 
-  bool _includeWmn = true;
+  bool _enableWmn = true;
+  bool _enableSherlock = true;
+  bool _enableMaigret = true;
+  int _maigretLimit = 500;
+  bool _enableBlackbirdHolehe = true;
+  bool _enableSpiderFoot = true;
   bool _strictTls = true;
+
+  String _hibpKey = '';
+  String _hunterKey = '';
+
   bool _scanning = false;
   int _progressPct = 0;
   String _progressMsg = 'Ready';
@@ -125,16 +134,30 @@ class _ReconHomePageState extends State<ReconHomePage>
       _scanning = true;
       _validationError = null;
       _progressPct = 0;
-      _progressMsg = 'Initializing scan...';
+      _progressMsg = 'Initializing 6-engine scan...';
       _logs.clear();
       _activeCategory = 'All';
     });
 
+    final config = ScanConfig(
+      enableBuiltin: true,
+      enableWhatsMyName: _enableWmn,
+      enableSherlock: _enableSherlock,
+      enableMaigret: _enableMaigret,
+      maigretLimit: _maigretLimit,
+      enableBlackbirdHolehe: _enableBlackbirdHolehe,
+      enableSpiderFootPassive: _enableSpiderFoot,
+      strictTls: _strictTls,
+      apiKeys: ApiKeysConfig(
+        hibpApiKey: _hibpKey,
+        hunterApiKey: _hunterKey,
+      ),
+    );
+
     try {
       final report = await _engine.fullScan(
         raw,
-        includeWhatsMyName: _includeWmn,
-        strictTls: _strictTls,
+        config: config,
         cancelToken: token,
         onProgress: ({required percent, required message, log}) {
           if (!mounted) return;
@@ -143,8 +166,8 @@ class _ReconHomePageState extends State<ReconHomePage>
             _progressMsg = message;
             if (log != null) {
               _logs.add(log);
-              if (_logs.length > 400) {
-                _logs.removeRange(0, _logs.length - 400);
+              if (_logs.length > 500) {
+                _logs.removeRange(0, _logs.length - 500);
               }
             }
           });
@@ -177,9 +200,86 @@ class _ReconHomePageState extends State<ReconHomePage>
 
   void _cancelScan() {
     _cancelToken?.cancel();
+    setState(() => _progressMsg = 'Cancelling...');
+  }
+
+  void _cycleMaigretDepth() {
+    const depths = [250, 500, 1500, 0];
+    final idx = depths.indexOf(_maigretLimit);
     setState(() {
-      _progressMsg = 'Cancelling...';
+      _maigretLimit = depths[(idx + 1) % depths.length];
     });
+  }
+
+  Future<void> _openApiKeysDialog() async {
+    final hibpCtrl = TextEditingController(text: _hibpKey);
+    final hunterCtrl = TextEditingController(text: _hunterKey);
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: ReconColors.card,
+        title: const Text(
+          'Optional OSINT API Keys',
+          style: TextStyle(
+            fontFamily: 'monospace',
+            fontSize: 14,
+            color: ReconColors.green,
+          ),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'Optional keys for deeper SpiderFoot email modules. Kept in memory for this session only.',
+              style: TextStyle(fontSize: 11.5, color: ReconColors.dim),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: hibpCtrl,
+              obscureText: true,
+              style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+              decoration: const InputDecoration(
+                labelText: 'HaveIBeenPwned API Key',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: hunterCtrl,
+              obscureText: true,
+              style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+              decoration: const InputDecoration(
+                labelText: 'Hunter.io API Key',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('CANCEL'),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              setState(() {
+                _hibpKey = hibpCtrl.text.trim();
+                _hunterKey = hunterCtrl.text.trim();
+              });
+              Navigator.of(ctx).pop();
+              _showToast('API keys updated for session');
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: ReconColors.green,
+              foregroundColor: Colors.black,
+            ),
+            child: const Text('SAVE'),
+          ),
+        ],
+      ),
+    );
+    hibpCtrl.dispose();
+    hunterCtrl.dispose();
   }
 
   Future<void> _openExternalUrl(String url) async {
@@ -233,15 +333,19 @@ class _ReconHomePageState extends State<ReconHomePage>
           headerSliverBuilder: (context, innerScrolled) => [
             SliverToBoxAdapter(child: _buildHeaderAndControls()),
           ],
-          body: _report == null ? _buildWelcomeTabs() : _buildResultsSection(),
+          body: _report == null ? _buildWelcomeView() : _buildResultsSection(),
         ),
       ),
     );
   }
 
   Widget _buildHeaderAndControls() {
+    final maigretLabel =
+        _maigretLimit == 0 ? 'Maigret (All ~5K)' : 'Maigret (Top $_maigretLimit)';
+    final hasKeys = _hibpKey.isNotEmpty || _hunterKey.isNotEmpty;
+
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -259,46 +363,55 @@ class _ReconHomePageState extends State<ReconHomePage>
                   'RECON',
                   style: TextStyle(
                     fontFamily: 'monospace',
-                    fontSize: 32,
+                    fontSize: 30,
                     fontWeight: FontWeight.w900,
                     letterSpacing: -1,
                     color: Colors.white,
                   ),
                 ),
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 8),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
                 decoration: BoxDecoration(
-                  color: ReconColors.green.withValues(alpha: 0.1),
+                  color: ReconColors.green.withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(5),
                   border: Border.all(
-                    color: ReconColors.green.withValues(alpha: 0.3),
+                    color: ReconColors.green.withValues(alpha: 0.35),
                   ),
                 ),
                 child: const Text(
-                  'ANDROID 16 • ARM64',
+                  'v2.0 FULL NATIVE',
                   style: TextStyle(
                     fontFamily: 'monospace',
-                    fontSize: 10,
+                    fontSize: 9.5,
                     color: ReconColors.green,
-                    fontWeight: FontWeight.w700,
+                    fontWeight: FontWeight.w800,
                   ),
+                ),
+              ),
+              const Spacer(),
+              IconButton(
+                onPressed: _scanning ? null : _openApiKeysDialog,
+                tooltip: 'Optional API Keys (HIBP / Hunter.io)',
+                icon: Icon(
+                  Icons.key_rounded,
+                  size: 20,
+                  color: hasKeys ? ReconColors.green : ReconColors.dim,
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 2),
           const Text(
-            'MULTI-SOURCE OSINT AGGREGATOR • MOTO EDGE 70 EDITION',
+            '6-ENGINE OSINT AGGREGATOR • MOTO EDGE 70 • ANDROID 16 ARM64',
             style: TextStyle(
               fontFamily: 'monospace',
-              fontSize: 10,
-              letterSpacing: 1.5,
+              fontSize: 9.5,
+              letterSpacing: 1.2,
               color: ReconColors.dim,
             ),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
           Row(
             children: [
               Expanded(
@@ -309,19 +422,20 @@ class _ReconHomePageState extends State<ReconHomePage>
                   onSubmitted: (_) => _startScan(),
                   style: const TextStyle(
                     fontFamily: 'monospace',
-                    fontSize: 14,
+                    fontSize: 13.5,
                     color: ReconColors.text,
                   ),
                   decoration: InputDecoration(
-                    hintText: 'Enter username or email...',
+                    hintText: 'username, email, domain, IP, URL, phone...',
                     hintStyle: const TextStyle(
                       fontFamily: 'monospace',
+                      fontSize: 12,
                       color: ReconColors.dim,
                     ),
                     filled: true,
                     fillColor: ReconColors.card,
                     contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 14,
+                      horizontal: 12,
                       vertical: 14,
                     ),
                     suffixIcon: Padding(
@@ -330,11 +444,11 @@ class _ReconHomePageState extends State<ReconHomePage>
                         widthFactor: 1,
                         child: Container(
                           padding: const EdgeInsets.symmetric(
-                            horizontal: 7,
+                            horizontal: 6,
                             vertical: 3,
                           ),
                           decoration: BoxDecoration(
-                            color: ReconColors.blue.withValues(alpha: 0.12),
+                            color: ReconColors.blue.withValues(alpha: 0.14),
                             borderRadius: BorderRadius.circular(4),
                           ),
                           child: Text(
@@ -343,7 +457,7 @@ class _ReconHomePageState extends State<ReconHomePage>
                               fontFamily: 'monospace',
                               fontSize: 9,
                               color: ReconColors.blue,
-                              fontWeight: FontWeight.w700,
+                              fontWeight: FontWeight.w800,
                             ),
                           ),
                         ),
@@ -362,7 +476,7 @@ class _ReconHomePageState extends State<ReconHomePage>
               ),
               const SizedBox(width: 8),
               SizedBox(
-                height: 50,
+                height: 48,
                 child: ElevatedButton(
                   onPressed: _scanning ? _cancelScan : () => _startScan(),
                   style: ElevatedButton.styleFrom(
@@ -372,7 +486,7 @@ class _ReconHomePageState extends State<ReconHomePage>
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(10),
                     ),
-                    padding: const EdgeInsets.symmetric(horizontal: 18),
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
                   ),
                   child: Text(
                     _scanning ? 'STOP' : 'SCAN',
@@ -397,51 +511,44 @@ class _ReconHomePageState extends State<ReconHomePage>
               ),
             ),
           ],
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
           Wrap(
-            spacing: 8,
-            runSpacing: 6,
+            spacing: 6,
+            runSpacing: 4,
             children: [
-              FilterChip(
-                label: const Text('WhatsMyName (691 sites)'),
-                labelStyle: TextStyle(
-                  fontFamily: 'monospace',
-                  fontSize: 11,
-                  color: _includeWmn ? ReconColors.green : ReconColors.dim,
+              _engineChip('WMN (691)', _enableWmn, ReconColors.green, (v) {
+                setState(() => _enableWmn = v);
+              }),
+              _engineChip('Sherlock (481)', _enableSherlock, ReconColors.green, (v) {
+                setState(() => _enableSherlock = v);
+              }),
+              _engineChip(maigretLabel, _enableMaigret, ReconColors.purple, (v) {
+                setState(() => _enableMaigret = v);
+              }),
+              if (_enableMaigret)
+                ActionChip(
+                  label: const Text('Depth ↻'),
+                  labelStyle: const TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 10,
+                    color: ReconColors.purple,
+                  ),
+                  backgroundColor: ReconColors.purple.withValues(alpha: 0.1),
+                  side: BorderSide(
+                    color: ReconColors.purple.withValues(alpha: 0.35),
+                  ),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: _scanning ? null : _cycleMaigretDepth,
                 ),
-                selected: _includeWmn,
-                onSelected: _scanning
-                    ? null
-                    : (v) => setState(() => _includeWmn = v),
-                backgroundColor: ReconColors.card,
-                selectedColor: ReconColors.green.withValues(alpha: 0.12),
-                side: BorderSide(
-                  color: _includeWmn
-                      ? ReconColors.green.withValues(alpha: 0.4)
-                      : ReconColors.border,
-                ),
-                checkmarkColor: ReconColors.green,
-              ),
-              FilterChip(
-                label: const Text('Strict TLS'),
-                labelStyle: TextStyle(
-                  fontFamily: 'monospace',
-                  fontSize: 11,
-                  color: _strictTls ? ReconColors.blue : ReconColors.orange,
-                ),
-                selected: _strictTls,
-                onSelected: _scanning
-                    ? null
-                    : (v) => setState(() => _strictTls = v),
-                backgroundColor: ReconColors.card,
-                selectedColor: ReconColors.blue.withValues(alpha: 0.12),
-                side: BorderSide(
-                  color: _strictTls
-                      ? ReconColors.blue.withValues(alpha: 0.4)
-                      : ReconColors.orange.withValues(alpha: 0.4),
-                ),
-                checkmarkColor: ReconColors.blue,
-              ),
+              _engineChip('Blackbird+Holehe', _enableBlackbirdHolehe, ReconColors.blue, (v) {
+                setState(() => _enableBlackbirdHolehe = v);
+              }),
+              _engineChip('SpiderFoot Passive', _enableSpiderFoot, ReconColors.orange, (v) {
+                setState(() => _enableSpiderFoot = v);
+              }),
+              _engineChip('Strict TLS', _strictTls, ReconColors.blue, (v) {
+                setState(() => _strictTls = v);
+              }),
             ],
           ),
           if (_scanning || _logs.isNotEmpty) ...[
@@ -450,6 +557,33 @@ class _ReconHomePageState extends State<ReconHomePage>
           ],
         ],
       ),
+    );
+  }
+
+  Widget _engineChip(
+    String label,
+    bool selected,
+    Color activeColor,
+    ValueChanged<bool> onChanged,
+  ) {
+    return FilterChip(
+      label: Text(label),
+      labelStyle: TextStyle(
+        fontFamily: 'monospace',
+        fontSize: 10,
+        color: selected ? activeColor : ReconColors.dim,
+      ),
+      selected: selected,
+      onSelected: _scanning ? null : onChanged,
+      backgroundColor: ReconColors.card,
+      selectedColor: activeColor.withValues(alpha: 0.12),
+      side: BorderSide(
+        color: selected
+            ? activeColor.withValues(alpha: 0.4)
+            : ReconColors.border,
+      ),
+      checkmarkColor: activeColor,
+      visualDensity: VisualDensity.compact,
     );
   }
 
@@ -531,11 +665,11 @@ class _ReconHomePageState extends State<ReconHomePage>
     );
   }
 
-  Widget _buildWelcomeTabs() {
+  Widget _buildWelcomeView() {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
       children: [
-        _sectionHeader('ENGINE STATUS', ReconColors.green),
+        _sectionHeader('ALL 6 NATIVE ON-DEVICE ENGINES', ReconColors.green),
         Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
@@ -546,15 +680,17 @@ class _ReconHomePageState extends State<ReconHomePage>
           child: const Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _StatusLine('Built-in API & Platform Checks', '54 ACTIVE', true),
+              _StatusLine('1. RECON Built-in APIs + Email', '57 NATIVE', true),
               SizedBox(height: 6),
-              _StatusLine('Email Checks (Gravatar, GitHub, Spotify)', '3 ACTIVE', true),
+              _StatusLine('2. WhatsMyName Dataset (24h cache)', '691 NATIVE', true),
               SizedBox(height: 6),
-              _StatusLine('WhatsMyName Dataset (Live + 24h Cache)', '691 SITES', true),
+              _StatusLine('3. Sherlock Site Engine (data.json)', '481 NATIVE', true),
               SizedBox(height: 6),
-              _StatusLine('Target Device Optimization', 'MOTO EDGE 70 • ARM64', true),
+              _StatusLine('4. Maigret Ranked Engine (18K DB)', '~5K ACTIVE', true),
               SizedBox(height: 6),
-              _StatusLine('External CLI (Maigret/Sherlock/Blackbird)', 'TERMUX MODE', false),
+              _StatusLine('5. Blackbird Email/Meta + Holehe', 'NATIVE HTTP', true),
+              SizedBox(height: 6),
+              _StatusLine('6. SpiderFoot Passive (DNS/RDAP/Geo/Breach)', 'NATIVE OSINT', true),
             ],
           ),
         ),
@@ -708,7 +844,7 @@ class _ReconHomePageState extends State<ReconHomePage>
             ),
           ),
         if (filtered.isEmpty)
-          _emptyCard('No matching accounts found.')
+          _emptyCard('No matching accounts or intel found.')
         else ...[
           if (high.isNotEmpty) ...[
             _sectionHeader('HIGH PROBABILITY (${high.length})', ReconColors.green),
@@ -801,7 +937,7 @@ class _ReconHomePageState extends State<ReconHomePage>
                 children: infoEntries.map((e) {
                   final val = e.value.toString();
                   final shortVal =
-                      val.length > 90 ? '${val.substring(0, 90)}...' : val;
+                      val.length > 100 ? '${val.substring(0, 100)}...' : val;
                   return Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 7,
@@ -833,6 +969,8 @@ class _ReconHomePageState extends State<ReconHomePage>
   }
 
   Widget _buildNotFoundTab(ScanReport report) {
+    final preview = report.notFound.take(300).toList();
+    final hidden = report.notFound.length - preview.length;
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -844,33 +982,49 @@ class _ReconHomePageState extends State<ReconHomePage>
             borderRadius: BorderRadius.circular(8),
             border: Border.all(color: ReconColors.border),
           ),
-          child: report.notFound.isEmpty
+          child: preview.isEmpty
               ? const Text('None', style: TextStyle(color: ReconColors.dim))
-              : Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: report.notFound
-                      .map(
-                        (n) => Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.04),
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                          child: Text(
-                            n,
-                            style: const TextStyle(
-                              fontFamily: 'monospace',
-                              fontSize: 10.5,
-                              color: ReconColors.dim,
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: preview
+                          .map(
+                            (n) => Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.04),
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: Text(
+                                n,
+                                style: const TextStyle(
+                                  fontFamily: 'monospace',
+                                  fontSize: 10.5,
+                                  color: ReconColors.dim,
+                                ),
+                              ),
                             ),
-                          ),
+                          )
+                          .toList(),
+                    ),
+                    if (hidden > 0) ...[
+                      const SizedBox(height: 10),
+                      Text(
+                        '+ $hidden more not-found sites (included in JSON export)',
+                        style: const TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 10.5,
+                          color: ReconColors.dim,
                         ),
-                      )
-                      .toList(),
+                      ),
+                    ],
+                  ],
                 ),
         ),
         if (report.errors.isNotEmpty) ...[
@@ -936,31 +1090,31 @@ class _ReconHomePageState extends State<ReconHomePage>
             borderRadius: BorderRadius.circular(8),
             border: Border.all(color: ReconColors.border),
           ),
-          child: Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: report.variants.map((v) {
-              return ActionChip(
-                label: Text('@$v'),
-                labelStyle: const TextStyle(
-                  fontFamily: 'monospace',
-                  fontSize: 12,
-                  color: Color(0xFFBBA3FF),
+          child: report.variants.isEmpty
+              ? const Text(
+                  'Variants apply to username and email targets.',
+                  style: TextStyle(color: ReconColors.dim, fontSize: 12),
+                )
+              : Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: report.variants.map((v) {
+                    return ActionChip(
+                      label: Text('@$v'),
+                      labelStyle: const TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 12,
+                        color: Color(0xFFBBA3FF),
+                      ),
+                      backgroundColor:
+                          ReconColors.purple.withValues(alpha: 0.12),
+                      side: BorderSide(
+                        color: ReconColors.purple.withValues(alpha: 0.3),
+                      ),
+                      onPressed: _scanning ? null : () => _startScan(v),
+                    );
+                  }).toList(),
                 ),
-                backgroundColor: ReconColors.purple.withValues(alpha: 0.12),
-                side: BorderSide(
-                  color: ReconColors.purple.withValues(alpha: 0.3),
-                ),
-                onPressed: _scanning ? null : () => _startScan(v),
-              );
-            }).toList(),
-          ),
-        ),
-        const SizedBox(height: 12),
-        _emptyCard(
-          'Tap any generated variant to immediately run a new scan. '
-          'Variants are created via separator swaps, trailing digits removal, '
-          'common prefixes (real/the/official/its/iam), and suffix stripping.',
         ),
       ],
     );
@@ -1054,7 +1208,7 @@ class _ReconHomePageState extends State<ReconHomePage>
               'SHARE TXT',
               ReconColors.orange,
               () => PlatformBridge.shareText(
-                subject: 'RECON Report: ${report.target}',
+                subject: 'RECON v2.0 Report: ${report.target}',
                 text: txtStr,
               ),
             ),
@@ -1066,7 +1220,7 @@ class _ReconHomePageState extends State<ReconHomePage>
           ],
         ),
         const SizedBox(height: 16),
-        _sectionHeader('SOURCES USED', ReconColors.blue),
+        _sectionHeader('ENGINES & SOURCES USED', ReconColors.blue),
         _emptyCard(report.sources.join(' + ')),
         const SizedBox(height: 16),
         _sectionHeader('RAW JSON PREVIEW', ReconColors.dim),
@@ -1143,7 +1297,7 @@ class _ReconHomePageState extends State<ReconHomePage>
               style: const TextStyle(
                 fontFamily: 'monospace',
                 fontSize: 10.5,
-                color: ReconColors.orange,
+                color: ReconColors.green,
               ),
             ),
           ],
@@ -1169,7 +1323,7 @@ class _ReconHomePageState extends State<ReconHomePage>
               fontFamily: 'monospace',
               fontSize: 11,
               fontWeight: FontWeight.w700,
-              letterSpacing: 2,
+              letterSpacing: 1.8,
               color: color,
             ),
           ),
