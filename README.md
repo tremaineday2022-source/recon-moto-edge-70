@@ -5,7 +5,7 @@ Native Android port of [`togg53192-cmd/recon`](https://github.com/togg53192-cmd/
 ## Quick Install on Moto Edge 70
 
 ### Option 1: Standalone Android APK (Recommended)
-Download `recon-moto-edge-70-arm64.apk` from the [**Releases**](https://github.com/tremaineday2022-source/recon-moto-edge-70/releases/latest) page directly on your Moto Edge 70 and tap to install (enable **Install unknown apps** when prompted), or install via ADB:
+Download `recon-moto-edge-70-arm64.apk` from the [**Releases**](https://github.com/tremaineday2022-source/recon-moto-edge-70/raw/main/releases/recon-moto-edge-70-arm64.apk) page directly on your Moto Edge 70 and tap to install (enable **Install unknown apps** when prompted), or install via ADB:
 
 ```bash
 adb install -r recon-moto-edge-70-arm64.apk
